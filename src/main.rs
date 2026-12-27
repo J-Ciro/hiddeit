@@ -5,6 +5,7 @@ mod hooks;
 mod state;
 mod taskbar;
 mod tray;
+mod updater;
 mod win_util;
 
 use std::sync::atomic::Ordering;
