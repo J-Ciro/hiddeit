@@ -289,7 +289,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         enabled_lbl.as_ptr(),
     );
 
-    let shortcut_lbl = to_wide_null(&format!("{} to toggle", st.toggle_shortcut().display()));
+    let shortcut_lbl = to_wide_null(&format!("Toggle keybind\t{}", st.toggle_shortcut().display()));
     AppendMenuW(
         menu,
         MF_STRING | check_flag(st.toggle_shortcut_enabled.load(Ordering::Acquire)),
@@ -297,7 +297,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         shortcut_lbl.as_ptr(),
     );
 
-    let set_shortcut_lbl = to_wide_null("Set toggle shortcut...");
+    let set_shortcut_lbl = to_wide_null("Set keybind...");
     AppendMenuW(menu, MF_STRING, CMD_SET_SHORTCUT, set_shortcut_lbl.as_ptr());
 
     let scroll_lbl = to_wide_null("Scroll bottom edge to reveal");
