@@ -379,13 +379,15 @@ fn handle_menu_command(hwnd: HWND, cmd: usize) {
         }
         CMD_SET_SHORTCUT => {
             let current = st.toggle_shortcut();
-            if let Some(new_shortcut) = show_shortcut_dialog(hwnd, current) {
+            cleanup_hooks();
+            let chosen = show_shortcut_dialog(hwnd, current);
+            if let Some(new_shortcut) = chosen {
                 st.toggle_shortcut_bits
                     .store(new_shortcut.pack(), Ordering::Release);
                 st.toggle_shortcut_enabled.store(true, Ordering::Release);
-                sync_hooks();
                 changed = true;
             }
+            sync_hooks();
         }
         CMD_SCROLL_REVEAL => {
             let next = !st.scroll_activation_enabled.load(Ordering::Acquire);
