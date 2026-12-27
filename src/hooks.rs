@@ -133,7 +133,9 @@ unsafe extern "system" fn keyboard_hook_proc(
                     {
                         st.request_taskbar_update();
                     }
-                } else if st.toggle_shortcut_enabled.load(Ordering::Acquire) {
+                } else if st.toggle_shortcut_enabled.load(Ordering::Acquire)
+                    && !st.capturing_shortcut.load(Ordering::Acquire)
+                {
                     let sc = st.toggle_shortcut();
                     if vk == sc.vk {
                         let ctrl = is_key_down(VK_CONTROL);

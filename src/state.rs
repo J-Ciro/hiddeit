@@ -19,6 +19,7 @@ pub struct AppState {
     pub auto_launch_enabled: AtomicBool,
 
     pub main_hwnd: AtomicUsize,
+    pub capturing_shortcut: AtomicBool,
     pub finalising: AtomicBool,
     pub should_show_due_to_focus: AtomicBool,
     pub is_win_key_down: AtomicBool,
@@ -47,6 +48,7 @@ pub fn state() -> &'static AppState {
         auto_launch_enabled: AtomicBool::new(false),
 
         main_hwnd: AtomicUsize::new(0),
+        capturing_shortcut: AtomicBool::new(false),
         finalising: AtomicBool::new(false),
         should_show_due_to_focus: AtomicBool::new(false),
         is_win_key_down: AtomicBool::new(false),

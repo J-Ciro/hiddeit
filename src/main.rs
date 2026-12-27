@@ -2,6 +2,7 @@
 
 mod config;
 mod hooks;
+mod shortcut_dialog;
 mod state;
 mod taskbar;
 mod tray;

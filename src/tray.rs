@@ -20,6 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::{save_config, set_auto_launch};
 use crate::hooks::HookManager;
+use crate::shortcut_dialog::show_shortcut_dialog;
 use crate::state::{state, APP_NAME, APP_VERSION, RELEASES_URL};
 use crate::taskbar::{refresh_foreground_focus, refresh_monitor_bounds};
 use crate::updater::check_for_updates_async;
@@ -34,12 +35,13 @@ const HSHELL_RUDEAPPACTIVATED: u32 = HSHELL_WINDOWACTIVATED | 0x8000;
 
 const CMD_ENABLED: usize = 1001;
 const CMD_TOGGLE_SHORTCUT: usize = 1002;
-const CMD_SCROLL_REVEAL: usize = 1003;
-const CMD_AUTOHIDE_DISABLED: usize = 1004;
-const CMD_AUTO_LAUNCH: usize = 1005;
-const CMD_CHECK_UPDATES: usize = 1006;
-const CMD_RELEASES: usize = 1007;
-const CMD_QUIT: usize = 1008;
+const CMD_SET_SHORTCUT: usize = 1003;
+const CMD_SCROLL_REVEAL: usize = 1004;
+const CMD_AUTOHIDE_DISABLED: usize = 1005;
+const CMD_AUTO_LAUNCH: usize = 1006;
+const CMD_CHECK_UPDATES: usize = 1007;
+const CMD_RELEASES: usize = 1008;
+const CMD_QUIT: usize = 1009;
 
 thread_local! {
     static HOOKS: RefCell<HookManager> = RefCell::new(HookManager::default());
@@ -295,6 +297,9 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         shortcut_lbl.as_ptr(),
     );
 
+    let set_shortcut_lbl = to_wide_null("Set toggle shortcut...");
+    AppendMenuW(menu, MF_STRING, CMD_SET_SHORTCUT, set_shortcut_lbl.as_ptr());
+
     let scroll_lbl = to_wide_null("Scroll bottom edge to reveal");
     AppendMenuW(
         menu,
@@ -371,6 +376,16 @@ fn handle_menu_command(hwnd: HWND, cmd: usize) {
             st.toggle_shortcut_enabled.store(next, Ordering::Release);
             sync_hooks();
             changed = true;
+        }
+        CMD_SET_SHORTCUT => {
+            let current = st.toggle_shortcut();
+            if let Some(new_shortcut) = show_shortcut_dialog(hwnd, current) {
+                st.toggle_shortcut_bits
+                    .store(new_shortcut.pack(), Ordering::Release);
+                st.toggle_shortcut_enabled.store(true, Ordering::Release);
+                sync_hooks();
+                changed = true;
+            }
         }
         CMD_SCROLL_REVEAL => {
             let next = !st.scroll_activation_enabled.load(Ordering::Acquire);
