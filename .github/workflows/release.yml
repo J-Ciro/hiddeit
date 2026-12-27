@@ -1,0 +1,144 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Lint with Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Embed icon into executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type @"
+          using System;
+          using System.IO;
+          using System.Runtime.InteropServices;
+
+          public static class PeIconTool {
+              [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              public static extern IntPtr BeginUpdateResourceW(string pFileName, bool bDeleteExistingResources);
+
+              [DllImport("kernel32.dll", SetLastError = true)]
+              public static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr lpType, IntPtr lpName, ushort wLanguage, byte[] lpData, uint cbData);
+
+              [DllImport("kernel32.dll", SetLastError = true)]
+              public static extern bool EndUpdateResourceW(IntPtr hUpdate, bool fDiscard);
+
+              static readonly IntPtr RT_ICON = new IntPtr(3);
+              static readonly IntPtr RT_GROUP_ICON = new IntPtr(14);
+              const ushort LANG_NEUTRAL = 0;
+
+              public static void EmbedIco(string exePath, string icoPath) {
+                  byte[] ico = File.ReadAllBytes(icoPath);
+                  ushort count = BitConverter.ToUInt16(ico, 4);
+
+                  IntPtr hUpdate = BeginUpdateResourceW(exePath, false);
+                  if (hUpdate == IntPtr.Zero)
+                      throw new Exception("BeginUpdateResourceW failed: " + Marshal.GetLastWin32Error());
+
+                  byte[] grp = new byte[6 + 14 * count];
+                  Array.Copy(ico, 0, grp, 0, 6);
+
+                  for (int i = 0; i < count; i++) {
+                      int srcEntry = 6 + i * 16;
+                      int dstEntry = 6 + i * 14;
+                      ushort iconId = (ushort)(i + 1);
+
+                      Array.Copy(ico, srcEntry, grp, dstEntry, 12);
+                      byte[] idBytes = BitConverter.GetBytes(iconId);
+                      grp[dstEntry + 12] = idBytes[0];
+                      grp[dstEntry + 13] = idBytes[1];
+
+                      uint size = BitConverter.ToUInt32(ico, srcEntry + 8);
+                      uint offset = BitConverter.ToUInt32(ico, srcEntry + 12);
+                      byte[] img = new byte[size];
+                      Array.Copy(ico, offset, img, 0, size);
+
+                      if (!UpdateResourceW(hUpdate, RT_ICON, new IntPtr(iconId), LANG_NEUTRAL, img, size))
+                          throw new Exception("UpdateResourceW(RT_ICON) failed: " + Marshal.GetLastWin32Error());
+                  }
+
+                  if (!UpdateResourceW(hUpdate, RT_GROUP_ICON, new IntPtr(1), LANG_NEUTRAL, grp, (uint)grp.Length))
+                      throw new Exception("UpdateResourceW(RT_GROUP_ICON) failed: " + Marshal.GetLastWin32Error());
+
+                  if (!EndUpdateResourceW(hUpdate, false))
+                      throw new Exception("EndUpdateResourceW failed: " + Marshal.GetLastWin32Error());
+              }
+          }
+          "@
+
+          $exePath = (Resolve-Path 'target\release\hiddeit.exe').Path
+          $icoPath = (Resolve-Path 'assets\icon.ico').Path
+          [PeIconTool]::EmbedIco($exePath, $icoPath)
+
+      - name: Upload executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hiddeit-windows-x64
+          path: target/release/hiddeit.exe
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built executable
+        uses: actions/download-artifact@v4
+        with:
+          name: hiddeit-windows-x64
+          path: dist
+
+      - name: Package release zip and SHA-256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $zipName = "hiddeit-$tag-x86_64-windows.zip"
+          Compress-Archive -Path "dist\hiddeit.exe" -DestinationPath "dist\$zipName" -Force
+          $hash = (Get-FileHash "dist\hiddeit.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  hiddeit.exe" | Set-Content -Path "dist\hiddeit.exe.sha256" -NoNewline
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/hiddeit.exe
+            dist/hiddeit-*-x86_64-windows.zip
+            dist/hiddeit.exe.sha256
