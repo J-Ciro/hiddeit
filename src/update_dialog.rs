@@ -3,25 +3,26 @@ use std::cell::RefCell;
 use windows_sys::Win32::Foundation::{COLORREF, FreeLibrary, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
-    InvalidateRect, RoundRect, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_LEFT, DT_SINGLELINE,
-    DT_VCENTER, FW_MEDIUM, FW_NORMAL, FW_SEMIBOLD, HDC, HFONT, PAINTSTRUCT, PS_SOLID, SRCCOPY,
-    TRANSPARENT,
+    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, InvalidateRect,
+    RoundRect, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FW_MEDIUM,
+    FW_NORMAL, FW_SEMIBOLD, HDC, HFONT, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, VK_ESCAPE, VK_RETURN};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    GetSystemMetrics, LoadCursorW, PostQuitMessage, RegisterClassExW, SendMessageW,
-    SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW, CS_HREDRAW,
-    CS_VREDRAW, HTCAPTION, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN, SWP_NOZORDER, SW_SHOW,
-    WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, DrawIconEx,
+    GetClientRect, GetMessageW, GetSystemMetrics, LoadCursorW, PostQuitMessage, RegisterClassExW,
+    SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW,
+    CS_HREDRAW, CS_VREDRAW, DI_NORMAL, HICON, HTCAPTION, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN,
+    SWP_NOZORDER, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 
+use crate::state::APP_VERSION;
+use crate::tray::load_app_icon;
 use crate::win_util::{is_system_dark_mode, to_wide_null};
 
 const DLG_CLASS: &str = "HIDDEIT_UPDATE_DLG";
@@ -37,7 +38,6 @@ pub enum UpdateKind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HoverTarget {
     None,
-    Close,
     Secondary,
     Primary,
 }
@@ -48,9 +48,8 @@ struct Palette {
     border: COLORREF,
     fg: COLORREF,
     muted: COLORREF,
-    badge_bg: COLORREF,
-    badge_border: COLORREF,
-    badge_fg: COLORREF,
+    pill_bg: COLORREF,
+    pill_border: COLORREF,
     primary_bg: COLORREF,
     primary_hover: COLORREF,
     primary_fg: COLORREF,
@@ -64,12 +63,11 @@ impl Palette {
         if dark {
             Self {
                 bg: rgb(22, 22, 25),
-                border: rgb(52, 53, 60),
+                border: rgb(50, 52, 58),
                 fg: rgb(244, 245, 247),
                 muted: rgb(142, 145, 154),
-                badge_bg: rgb(36, 37, 42),
-                badge_border: rgb(62, 64, 72),
-                badge_fg: rgb(236, 238, 242),
+                pill_bg: rgb(32, 33, 38),
+                pill_border: rgb(52, 54, 62),
                 primary_bg: rgb(244, 245, 247),
                 primary_hover: rgb(255, 255, 255),
                 primary_fg: rgb(18, 19, 22),
@@ -83,9 +81,8 @@ impl Palette {
                 border: rgb(214, 216, 224),
                 fg: rgb(24, 24, 27),
                 muted: rgb(108, 112, 122),
-                badge_bg: rgb(236, 237, 242),
-                badge_border: rgb(206, 209, 218),
-                badge_fg: rgb(28, 30, 36),
+                pill_bg: rgb(238, 239, 243),
+                pill_border: rgb(216, 218, 226),
                 primary_bg: rgb(24, 24, 27),
                 primary_hover: rgb(42, 44, 52),
                 primary_fg: rgb(255, 255, 255),
@@ -98,7 +95,7 @@ impl Palette {
 }
 
 struct DlgState {
-    kind: UpdateKind,
+    _kind: UpdateKind,
     title: String,
     message: String,
     primary_label: String,
@@ -108,10 +105,11 @@ struct DlgState {
     scale: f32,
     hover: HoverTarget,
     pressed: HoverTarget,
+    icon: HICON,
     font_title: HFONT,
     font_body: HFONT,
     font_small: HFONT,
-    rect_close: RECT,
+    font_tag: HFONT,
     rect_primary: RECT,
     rect_secondary: RECT,
 }
@@ -164,7 +162,7 @@ unsafe fn set_dwm_rounded_corners(hwnd: HWND, dark: bool) {
     FreeLibrary(dwm);
 }
 
-/// Shows a sleek monochrome update dialog matching the shortcut picker aesthetic.
+/// Shows a compact, balanced, monochrome update dialog using Hiddeit's own app icon.
 /// Returns `true` if the user clicked the primary action button (`Download` / `OK`).
 pub fn show_update_dialog(
     owner: HWND,
@@ -228,11 +226,11 @@ pub fn show_update_dialog(
             )
         };
 
-        let dlg_w = sc(356, scale);
-        let dlg_h = sc(160, scale);
-        let pad = sc(22, scale);
-        let btn_w = sc(88, scale);
-        let btn_h = sc(32, scale);
+        let dlg_w = sc(348, scale);
+        let dlg_h = sc(136, scale);
+        let pad = sc(20, scale);
+        let btn_w = sc(82, scale);
+        let btn_h = sc(30, scale);
         let btn_y = dlg_h - pad - btn_h;
         let gap = sc(8, scale);
 
@@ -257,17 +255,12 @@ pub fn show_update_dialog(
                 bottom: 0,
             }
         };
-        let close_sz = sc(28, scale);
-        let rect_close = RECT {
-            left: dlg_w - sc(14, scale) - close_sz,
-            top: sc(14, scale),
-            right: dlg_w - sc(14, scale),
-            bottom: sc(14, scale) + close_sz,
-        };
+
+        let icon = load_app_icon(sc(38, scale));
 
         DLG.with(|cell| {
             *cell.borrow_mut() = Some(DlgState {
-                kind,
+                _kind: kind,
                 title: title.to_string(),
                 message: message.to_string(),
                 primary_label: primary_label.to_string(),
@@ -277,10 +270,11 @@ pub fn show_update_dialog(
                 scale,
                 hover: HoverTarget::None,
                 pressed: HoverTarget::None,
+                icon,
                 font_title: make_font(15, FW_SEMIBOLD),
-                font_body: make_font(13, FW_MEDIUM),
+                font_body: make_font(12, FW_MEDIUM),
                 font_small: make_font(12, FW_NORMAL),
-                rect_close,
+                font_tag: make_font(11, FW_MEDIUM),
                 rect_primary,
                 rect_secondary,
             });
@@ -348,7 +342,10 @@ pub fn show_update_dialog(
 unsafe fn cleanup_dlg() {
     DLG.with(|cell| {
         if let Some(d) = cell.borrow_mut().take() {
-            for f in [d.font_title, d.font_body, d.font_small] {
+            if !d.icon.is_null() {
+                DestroyIcon(d.icon);
+            }
+            for f in [d.font_title, d.font_body, d.font_small, d.font_tag] {
                 if !f.is_null() {
                     DeleteObject(f);
                 }
@@ -417,78 +414,37 @@ unsafe fn paint_dialog(hwnd: HWND) {
         };
         let p = d.palette;
         let s = d.scale;
-        let pad = sc(22, s);
+        let pad = sc(20, s);
 
         let bg_brush = CreateSolidBrush(p.bg);
         FillRect(mem_dc, &client, bg_brush);
         DeleteObject(bg_brush);
         draw_round_box(mem_dc, &client, sc(16, s), p.bg, p.border, 1);
 
-        // Minimal circular status badge (no legacy Windows XP/95 icon!)
-        let badge_sz = sc(40, s);
-        let badge_x = pad;
-        let badge_y = sc(28, s);
-        let badge_rc = RECT {
-            left: badge_x,
-            top: badge_y,
-            right: badge_x + badge_sz,
-            bottom: badge_y + badge_sz,
-        };
-        let bb = CreateSolidBrush(p.badge_bg);
-        let bp = CreatePen(PS_SOLID, 1, p.badge_border);
-        let old_b = SelectObject(mem_dc, bb);
-        let old_p = SelectObject(mem_dc, bp);
-        Ellipse(mem_dc, badge_rc.left, badge_rc.top, badge_rc.right, badge_rc.bottom);
-        SelectObject(mem_dc, old_b);
-        SelectObject(mem_dc, old_p);
-        DeleteObject(bb);
-        DeleteObject(bp);
-
-        let glyph = match d.kind {
-            UpdateKind::UpToDate => "\u{2713}", // ✓
-            UpdateKind::Available => "\u{2193}", // ↓
-            UpdateKind::Error => "!",
-        };
-        draw_label(
-            mem_dc,
-            glyph,
-            &badge_rc,
-            d.font_title,
-            p.badge_fg,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
-
-        // Close ×
-        if d.hover == HoverTarget::Close {
-            draw_round_box(
+        // Crisp native Hiddeit app icon
+        let icon_sz = sc(38, s);
+        let icon_y = sc(22, s);
+        if !d.icon.is_null() {
+            DrawIconEx(
                 mem_dc,
-                &d.rect_close,
-                sc(8, s),
-                p.secondary_hover,
-                p.secondary_hover,
-                1,
+                pad,
+                icon_y,
+                d.icon,
+                icon_sz,
+                icon_sz,
+                0,
+                std::ptr::null_mut(),
+                DI_NORMAL,
             );
         }
-        draw_label(
-            mem_dc,
-            "\u{00D7}",
-            &d.rect_close,
-            d.font_title,
-            if d.hover == HoverTarget::Close {
-                p.fg
-            } else {
-                p.muted
-            },
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-        );
 
-        // Title & body message
-        let text_left = badge_rc.right + sc(16, s);
+        // Title & subtitle aligned with icon
+        let text_left = pad + icon_sz + sc(14, s);
         let title_rc = RECT {
             left: text_left,
-            top: sc(24, s),
-            right: d.rect_close.left - sc(6, s),
-            bottom: sc(48, s),
+            top: icon_y - sc(1, s),
+            right: w - pad,
+            bottom: icon_y + sc(20, s),
         };
         draw_label(
             mem_dc,
@@ -501,9 +457,9 @@ unsafe fn paint_dialog(hwnd: HWND) {
 
         let msg_rc = RECT {
             left: text_left,
-            top: sc(48, s),
+            top: icon_y + sc(21, s),
             right: w - pad,
-            bottom: sc(74, s),
+            bottom: icon_y + sc(41, s),
         };
         draw_label(
             mem_dc,
@@ -512,6 +468,23 @@ unsafe fn paint_dialog(hwnd: HWND) {
             d.font_small,
             p.muted,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+
+        // Subtle version pill on bottom-left
+        let ver_rc = RECT {
+            left: pad,
+            top: d.rect_primary.top + sc(4, s),
+            right: pad + sc(56, s),
+            bottom: d.rect_primary.bottom - sc(4, s),
+        };
+        draw_round_box(mem_dc, &ver_rc, sc(6, s), p.pill_bg, p.pill_border, 1);
+        draw_label(
+            mem_dc,
+            &format!("v{APP_VERSION}"),
+            &ver_rc,
+            d.font_tag,
+            p.muted,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
 
         // Secondary button (if present)
@@ -569,9 +542,7 @@ fn hit_test(x: i32, y: i32) -> HoverTarget {
         let Some(d) = b.as_ref() else {
             return HoverTarget::None;
         };
-        if pt_in_rect(&d.rect_close, x, y) {
-            HoverTarget::Close
-        } else if pt_in_rect(&d.rect_primary, x, y) {
+        if pt_in_rect(&d.rect_primary, x, y) {
             HoverTarget::Primary
         } else if d.secondary_label.is_some() && pt_in_rect(&d.rect_secondary, x, y) {
             HoverTarget::Secondary
@@ -653,7 +624,7 @@ unsafe extern "system" fn dlg_proc(
                         });
                         DestroyWindow(hwnd);
                     }
-                    HoverTarget::Secondary | HoverTarget::Close => {
+                    HoverTarget::Secondary => {
                         DestroyWindow(hwnd);
                     }
                     HoverTarget::None => {}

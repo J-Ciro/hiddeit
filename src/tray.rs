@@ -131,6 +131,10 @@ unsafe fn register_shell_hook_window(hwnd: HWND) {
 const APP_ICON_ICO: &[u8] = include_bytes!("../assets/tray-icon.ico");
 const APP_ICON_PAUSED_ICO: &[u8] = include_bytes!("../assets/tray-icon-paused.ico");
 
+pub(crate) unsafe fn load_app_icon(size: i32) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    load_icon_from_bytes(APP_ICON_ICO, size, size)
+}
+
 unsafe fn load_embedded_tray_icon(
     paused: bool,
 ) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
@@ -141,6 +145,14 @@ unsafe fn load_embedded_tray_icon(
     };
     let target_w = GetSystemMetrics(SM_CXSMICON).max(16);
     let target_h = GetSystemMetrics(SM_CYSMICON).max(16);
+    load_icon_from_bytes(ico_bytes, target_w, target_h)
+}
+
+unsafe fn load_icon_from_bytes(
+    ico_bytes: &[u8],
+    target_w: i32,
+    target_h: i32,
+) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
 
     if ico_bytes.len() >= 6 {
         let count = u16::from_le_bytes([ico_bytes[4], ico_bytes[5]]) as usize;
