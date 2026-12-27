@@ -143,3 +143,30 @@ jobs:
             dist/hiddeit.exe
             dist/hiddeit-*-x86_64-windows.zip
             dist/hiddeit.exe.sha256
+
+      - name: Checkout main for Scoop manifest update
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          clean: false
+
+      - name: Update Scoop bucket manifest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.TrimStart('v')
+          $zipPath = "dist\hiddeit-$tag-x86_64-windows.zip"
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifestPath = "bucket\hiddeit.json"
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          $manifest.version = $version
+          $manifest.architecture.'64bit'.url = "https://github.com/J-Ciro/hiddeit/releases/download/$tag/hiddeit-$tag-x86_64-windows.zip"
+          $manifest.architecture.'64bit'.hash = $zipHash
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $manifestPath -Encoding UTF8
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add $manifestPath
+          git commit -m "chore(scoop): update hiddeit to $version"
+          git push origin main
