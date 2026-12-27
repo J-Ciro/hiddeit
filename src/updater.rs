@@ -7,11 +7,9 @@ use windows_sys::Win32::Networking::WinHttp::{
     WinHttpReceiveResponse, WinHttpSendRequest, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
     WINHTTP_FLAG_SECURE,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO,
-};
 
 use crate::state::{APP_NAME, APP_VERSION, RELEASES_URL};
+use crate::update_dialog::{show_update_dialog, UpdateKind};
 use crate::win_util::{open_url, to_wide_null};
 
 const API_HOST: &str = "api.github.com";
@@ -44,48 +42,41 @@ fn spawn_update_check(hwnd: HWND, silent: bool) {
 }
 
 fn show_update_result(owner: HWND, result: Option<String>, silent: bool) {
-    let title = to_wide_null(APP_NAME);
     match result {
         Some(tag) => {
             if is_newer_version(&tag, APP_VERSION) {
-                let text = format!(
-                    "{APP_NAME} {tag} is available (current: v{APP_VERSION}).\n\nOpen the releases page?"
-                );
-                let wide_text = to_wide_null(&text);
-                let answer = unsafe {
-                    MessageBoxW(
-                        owner,
-                        wide_text.as_ptr(),
-                        title.as_ptr(),
-                        MB_YESNO | MB_ICONINFORMATION,
-                    )
-                };
-                if answer == IDYES {
+                let msg = format!("{APP_NAME} {tag} is ready (current: v{APP_VERSION}).");
+                if show_update_dialog(
+                    owner,
+                    UpdateKind::Available,
+                    "Update available",
+                    &msg,
+                    "Download",
+                    Some("Later"),
+                ) {
                     open_url(RELEASES_URL);
                 }
             } else if !silent {
-                let text = format!("{APP_NAME} v{APP_VERSION} is up to date.");
-                let wide_text = to_wide_null(&text);
-                unsafe {
-                    MessageBoxW(
-                        owner,
-                        wide_text.as_ptr(),
-                        title.as_ptr(),
-                        MB_OK | MB_ICONINFORMATION,
-                    );
-                }
+                let msg = format!("{APP_NAME} v{APP_VERSION} is the latest version.");
+                show_update_dialog(
+                    owner,
+                    UpdateKind::UpToDate,
+                    "You're up to date",
+                    &msg,
+                    "OK",
+                    None,
+                );
             }
         }
         None if !silent => {
-            let wide_text = to_wide_null("Could not check for updates. Please try again later.");
-            unsafe {
-                MessageBoxW(
-                    owner,
-                    wide_text.as_ptr(),
-                    title.as_ptr(),
-                    MB_OK | MB_ICONWARNING,
-                );
-            }
+            show_update_dialog(
+                owner,
+                UpdateKind::Error,
+                "Update check failed",
+                "Could not reach GitHub. Try again later.",
+                "OK",
+                None,
+            );
         }
         None => {}
     }

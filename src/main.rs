@@ -6,6 +6,7 @@ mod shortcut_dialog;
 mod state;
 mod taskbar;
 mod tray;
+mod update_dialog;
 mod updater;
 mod win_util;
 
