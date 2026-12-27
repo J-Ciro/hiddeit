@@ -29,6 +29,15 @@
 
 ## Installation
 
+### Scoop
+
+```pwsh
+scoop bucket add hiddeit https://github.com/J-Ciro/hiddeit
+scoop install hiddeit/hiddeit
+```
+
+### Manual
+
 1. Download `hiddeit.exe` from the [latest release](https://github.com/J-Ciro/hiddeit/releases/latest).
 2. Run it — no installer required. Right-click the tray icon to configure.
 
