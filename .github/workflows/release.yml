@@ -63,14 +63,17 @@ jobs:
           path: dist
 
       - name: Package release zip and SHA-256
+        id: package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
           $zipName = "hiddeit-$tag-x86_64-windows.zip"
           Compress-Archive -Path "dist\hiddeit.exe" -DestinationPath "dist\$zipName" -Force
-          $hash = (Get-FileHash "dist\hiddeit.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  hiddeit.exe" | Set-Content -Path "dist\hiddeit.exe.sha256" -NoNewline
+          $exeHash = (Get-FileHash "dist\hiddeit.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$exeHash  hiddeit.exe" | Set-Content -Path "dist\hiddeit.exe.sha256" -NoNewline
+          $zipHash = (Get-FileHash "dist\$zipName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "zip_hash=$zipHash" | Add-Content -Path $env:GITHUB_OUTPUT
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -90,17 +93,17 @@ jobs:
 
       - name: Update Scoop bucket manifest
         shell: pwsh
+        env:
+          ZIP_HASH: ${{ steps.package.outputs.zip_hash }}
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:GITHUB_REF_NAME
           $version = $tag.TrimStart('v')
-          $zipPath = "dist\hiddeit-$tag-x86_64-windows.zip"
-          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifestPath = "bucket\hiddeit.json"
           $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
           $manifest.version = $version
           $manifest.architecture.'64bit'.url = "https://github.com/J-Ciro/hiddeit/releases/download/$tag/hiddeit-$tag-x86_64-windows.zip"
-          $manifest.architecture.'64bit'.hash = $zipHash
+          $manifest.architecture.'64bit'.hash = $env:ZIP_HASH
           $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $manifestPath -Encoding UTF8
 
           git config user.name "github-actions[bot]"
