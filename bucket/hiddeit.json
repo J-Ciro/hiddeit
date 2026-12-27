@@ -1,27 +1,27 @@
 {
-    "version": "1.1.0",
-    "description": "Ultra-lightweight Windows 11 taskbar hider written in Rust",
-    "homepage": "https://github.com/J-Ciro/hiddeit",
-    "license": "MIT",
-    "architecture": {
-        "64bit": {
-            "url": "https://github.com/J-Ciro/hiddeit/releases/download/v1.1.0/hiddeit-v1.1.0-x86_64-windows.zip",
-            "hash": "6f7a94e475faed908519f98b9b65d598bc936ea85ec7f53e759bd2ec0c8a616f"
-        }
-    },
-    "bin": "hiddeit.exe",
-    "shortcuts": [
-        [
-            "hiddeit.exe",
-            "Hiddeit"
-        ]
-    ],
-    "checkver": "github",
-    "autoupdate": {
-        "architecture": {
-            "64bit": {
-                "url": "https://github.com/J-Ciro/hiddeit/releases/download/v$version/hiddeit-v$version-x86_64-windows.zip"
-            }
-        }
+  "version": "1.1.1",
+  "description": "Ultra-lightweight Windows 11 taskbar hider written in Rust",
+  "homepage": "https://github.com/J-Ciro/hiddeit",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/J-Ciro/hiddeit/releases/download/v1.1.1/hiddeit-v1.1.1-x86_64-windows.zip",
+      "hash": "4c2ab2e4c0420086f830eefa42a6f8d617ddfb99986b16a3c6adfdbb77cf68cd"
     }
+  },
+  "bin": "hiddeit.exe",
+  "shortcuts": [
+    [
+      "hiddeit.exe",
+      "Hiddeit"
+    ]
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/J-Ciro/hiddeit/releases/download/v$version/hiddeit-v$version-x86_64-windows.zip"
+      }
+    }
+  }
 }
