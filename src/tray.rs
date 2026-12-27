@@ -5,7 +5,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NIM_SETVERSION, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+    NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
@@ -20,23 +20,27 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::{save_config, set_auto_launch};
 use crate::hooks::HookManager;
-use crate::state::{state, APP_NAME, APP_VERSION, RELEASES_URL};
+use crate::shortcut_dialog::show_shortcut_dialog;
+use crate::state::{state, APP_NAME, APP_VERSION};
 use crate::taskbar::{refresh_foreground_focus, refresh_monitor_bounds};
-use crate::win_util::{open_url, to_wide_null};
+use crate::updater::{check_for_updates_async, check_for_updates_silent};
+use crate::win_util::to_wide_null;
 
 const WINDOW_CLASS: &str = "HIDDEIT_WINDOW";
 const WM_TRAY_ICON: u32 = WM_APP + 1;
+pub const WM_SYNC_STATE: u32 = WM_APP + 2;
 const NINF_KEY: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 const HSHELL_RUDEAPPACTIVATED: u32 = HSHELL_WINDOWACTIVATED | 0x8000;
 
 const CMD_ENABLED: usize = 1001;
 const CMD_TOGGLE_SHORTCUT: usize = 1002;
-const CMD_SCROLL_REVEAL: usize = 1003;
-const CMD_AUTOHIDE_DISABLED: usize = 1004;
-const CMD_AUTO_LAUNCH: usize = 1005;
-const CMD_RELEASES: usize = 1006;
-const CMD_QUIT: usize = 1007;
+const CMD_SET_SHORTCUT: usize = 1003;
+const CMD_SCROLL_REVEAL: usize = 1004;
+const CMD_AUTOHIDE_DISABLED: usize = 1005;
+const CMD_AUTO_LAUNCH: usize = 1006;
+const CMD_CHECK_UPDATES: usize = 1007;
+const CMD_QUIT: usize = 1008;
 
 thread_local! {
     static HOOKS: RefCell<HookManager> = RefCell::new(HookManager::default());
@@ -65,7 +69,7 @@ pub fn create_hidden_window() -> Option<HWND> {
         TASKBAR_CREATED_MSG
             .with(|m| *m.borrow_mut() = RegisterWindowMessageW(taskbar_created_name.as_ptr()));
 
-        let app_icon = load_embedded_tray_icon();
+        let app_icon = load_embedded_tray_icon(false);
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_NOCLOSE,
@@ -104,6 +108,8 @@ pub fn create_hidden_window() -> Option<HWND> {
         }
 
         register_shell_hook_window(hwnd);
+        state().set_main_hwnd(hwnd);
+        check_for_updates_silent(hwnd);
         Some(hwnd)
     }
 }
@@ -123,36 +129,56 @@ unsafe fn register_shell_hook_window(hwnd: HWND) {
 }
 
 const APP_ICON_ICO: &[u8] = include_bytes!("../assets/tray-icon.ico");
+const APP_ICON_PAUSED_ICO: &[u8] = include_bytes!("../assets/tray-icon-paused.ico");
 
-unsafe fn load_embedded_tray_icon() -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+pub(crate) unsafe fn load_app_icon(size: i32) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    load_icon_from_bytes(APP_ICON_ICO, size, size)
+}
+
+unsafe fn load_embedded_tray_icon(
+    paused: bool,
+) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+    let ico_bytes = if paused {
+        APP_ICON_PAUSED_ICO
+    } else {
+        APP_ICON_ICO
+    };
     let target_w = GetSystemMetrics(SM_CXSMICON).max(16);
     let target_h = GetSystemMetrics(SM_CYSMICON).max(16);
+    load_icon_from_bytes(ico_bytes, target_w, target_h)
+}
 
-    if APP_ICON_ICO.len() >= 6 {
-        let count = u16::from_le_bytes([APP_ICON_ICO[4], APP_ICON_ICO[5]]) as usize;
+unsafe fn load_icon_from_bytes(
+    ico_bytes: &[u8],
+    target_w: i32,
+    target_h: i32,
+) -> windows_sys::Win32::UI::WindowsAndMessaging::HICON {
+
+    if ico_bytes.len() >= 6 {
+        let count = u16::from_le_bytes([ico_bytes[4], ico_bytes[5]]) as usize;
         let mut best: Option<(usize, usize, i32)> = None;
 
         for i in 0..count {
             let entry = 6 + i * 16;
-            if entry + 16 > APP_ICON_ICO.len() {
+            if entry + 16 > ico_bytes.len() {
                 break;
             }
-            let raw_w = APP_ICON_ICO[entry];
+            let raw_w = ico_bytes[entry];
             let w = if raw_w == 0 { 256 } else { raw_w as i32 };
             let size = u32::from_le_bytes([
-                APP_ICON_ICO[entry + 8],
-                APP_ICON_ICO[entry + 9],
-                APP_ICON_ICO[entry + 10],
-                APP_ICON_ICO[entry + 11],
+                ico_bytes[entry + 8],
+                ico_bytes[entry + 9],
+                ico_bytes[entry + 10],
+                ico_bytes[entry + 11],
             ]) as usize;
             let offset = u32::from_le_bytes([
-                APP_ICON_ICO[entry + 12],
-                APP_ICON_ICO[entry + 13],
-                APP_ICON_ICO[entry + 14],
-                APP_ICON_ICO[entry + 15],
+                ico_bytes[entry + 12],
+                ico_bytes[entry + 13],
+                ico_bytes[entry + 14],
+                ico_bytes[entry + 15],
             ]) as usize;
 
-            if offset.saturating_add(size) > APP_ICON_ICO.len() {
+            if offset.saturating_add(size) > ico_bytes.len() {
                 continue;
             }
             // Prefer exact match, otherwise smallest icon >= target size, otherwise largest available.
@@ -167,7 +193,7 @@ unsafe fn load_embedded_tray_icon() -> windows_sys::Win32::UI::WindowsAndMessagi
         }
 
         if let Some((offset, size, _)) = best {
-            let slice = &APP_ICON_ICO[offset..offset + size];
+            let slice = &ico_bytes[offset..offset + size];
             let icon = CreateIconFromResourceEx(
                 slice.as_ptr(),
                 slice.len() as u32,
@@ -193,22 +219,47 @@ unsafe fn load_embedded_tray_icon() -> windows_sys::Win32::UI::WindowsAndMessagi
     )
 }
 
+fn fill_tray_tip(nid: &mut NOTIFYICONDATAW, paused: bool) {
+    let tip_text = if paused {
+        format!("{APP_NAME} (Paused)")
+    } else {
+        APP_NAME.to_string()
+    };
+    nid.szTip.fill(0);
+    let tip = to_wide_null(&tip_text);
+    let copy_len = tip.len().min(nid.szTip.len());
+    nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+}
+
 unsafe fn add_tray_icon(hwnd: HWND) {
+    let paused = !state().enabled.load(Ordering::Acquire);
     let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
     nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     nid.hWnd = hwnd;
     nid.uID = 1;
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     nid.uCallbackMessage = WM_TRAY_ICON;
-    nid.hIcon = load_embedded_tray_icon();
-    let tip = to_wide_null(APP_NAME);
-    let copy_len = tip.len().min(nid.szTip.len());
-    nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+    nid.hIcon = load_embedded_tray_icon(paused);
+    fill_tray_tip(&mut nid, paused);
     nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
 
     Shell_NotifyIconW(NIM_ADD, &nid);
     Shell_NotifyIconW(NIM_SETVERSION, &nid);
     TRAY_DATA.with(|d| *d.borrow_mut() = Some(nid));
+}
+
+pub fn update_tray_icon() {
+    let paused = !state().enabled.load(Ordering::Acquire);
+    TRAY_DATA.with(|d| {
+        if let Some(nid) = d.borrow_mut().as_mut() {
+            unsafe {
+                nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+                nid.hIcon = load_embedded_tray_icon(paused);
+                fill_tray_tip(nid, paused);
+                Shell_NotifyIconW(NIM_MODIFY, nid);
+            }
+        }
+    });
 }
 
 pub fn remove_tray_icon() {
@@ -250,13 +301,16 @@ unsafe fn show_tray_menu(hwnd: HWND) {
         enabled_lbl.as_ptr(),
     );
 
-    let shortcut_lbl = to_wide_null("Ctrl+Win+F11 to toggle");
+    let shortcut_lbl = to_wide_null(&format!("Toggle keybind\t{}", st.toggle_shortcut().display()));
     AppendMenuW(
         menu,
         MF_STRING | check_flag(st.toggle_shortcut_enabled.load(Ordering::Acquire)),
         CMD_TOGGLE_SHORTCUT,
         shortcut_lbl.as_ptr(),
     );
+
+    let set_shortcut_lbl = to_wide_null("Set keybind...");
+    AppendMenuW(menu, MF_STRING, CMD_SET_SHORTCUT, set_shortcut_lbl.as_ptr());
 
     let scroll_lbl = to_wide_null("Scroll bottom edge to reveal");
     AppendMenuW(
@@ -284,8 +338,8 @@ unsafe fn show_tray_menu(hwnd: HWND) {
 
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
 
-    let releases_lbl = to_wide_null("GitHub Releases...");
-    AppendMenuW(menu, MF_STRING, CMD_RELEASES, releases_lbl.as_ptr());
+    let check_updates_lbl = to_wide_null("Check for updates...");
+    AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, check_updates_lbl.as_ptr());
 
     let quit_lbl = to_wide_null("Quit");
     AppendMenuW(menu, MF_STRING, CMD_QUIT, quit_lbl.as_ptr());
@@ -305,10 +359,10 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
 
-    handle_menu_command(cmd);
+    handle_menu_command(hwnd, cmd);
 }
 
-fn handle_menu_command(cmd: usize) {
+fn handle_menu_command(hwnd: HWND, cmd: usize) {
     let st = state();
     let mut changed = false;
 
@@ -322,6 +376,7 @@ fn handle_menu_command(cmd: usize) {
                 st.should_show_due_to_focus.store(true, Ordering::Release);
             }
             sync_hooks();
+            update_tray_icon();
             st.request_taskbar_update();
             changed = true;
         }
@@ -330,6 +385,18 @@ fn handle_menu_command(cmd: usize) {
             st.toggle_shortcut_enabled.store(next, Ordering::Release);
             sync_hooks();
             changed = true;
+        }
+        CMD_SET_SHORTCUT => {
+            let current = st.toggle_shortcut();
+            cleanup_hooks();
+            let chosen = show_shortcut_dialog(hwnd, current);
+            if let Some(new_shortcut) = chosen {
+                st.toggle_shortcut_bits
+                    .store(new_shortcut.pack(), Ordering::Release);
+                st.toggle_shortcut_enabled.store(true, Ordering::Release);
+                changed = true;
+            }
+            sync_hooks();
         }
         CMD_SCROLL_REVEAL => {
             let next = !st.scroll_activation_enabled.load(Ordering::Acquire);
@@ -353,8 +420,8 @@ fn handle_menu_command(cmd: usize) {
             st.auto_launch_enabled.store(actual, Ordering::Release);
             changed = true;
         }
-        CMD_RELEASES => {
-            open_url(RELEASES_URL);
+        CMD_CHECK_UPDATES => {
+            check_for_updates_async(hwnd);
         }
         CMD_QUIT => {
             unsafe { PostQuitMessage(0) };
@@ -384,6 +451,11 @@ unsafe extern "system" fn wnd_proc(
             if matches!(event, NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU) {
                 show_tray_menu(hwnd);
             }
+            0
+        }
+        WM_SYNC_STATE => {
+            sync_hooks();
+            update_tray_icon();
             0
         }
         WM_DISPLAYCHANGE => {

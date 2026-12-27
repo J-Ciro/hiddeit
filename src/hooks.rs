@@ -3,17 +3,18 @@ use std::sync::atomic::Ordering;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_F11, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, EVENT_SYSTEM_FOREGROUND, HHOOK,
-    KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT,
+    CallNextHookEx, PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, EVENT_SYSTEM_FOREGROUND,
+    HHOOK, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_KEYDOWN, WM_KEYUP, WM_MOUSEWHEEL, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use crate::config::save_config;
 use crate::state::state;
 use crate::taskbar::refresh_foreground_focus;
+use crate::tray::WM_SYNC_STATE;
 use crate::win_util::{is_shell_overlay_window, monotonic_ms};
 
 const WIN_KEY_RELEASE_GRACE_MS: i64 = 400;
@@ -132,22 +133,31 @@ unsafe extern "system" fn keyboard_hook_proc(
                     {
                         st.request_taskbar_update();
                     }
-                } else if vk == VK_F11 && st.toggle_shortcut_enabled.load(Ordering::Acquire) {
-                    let ctrl = is_key_down(VK_CONTROL);
-                    let win = is_key_down(VK_LWIN) || is_key_down(VK_RWIN);
-                    let shift = is_key_down(VK_SHIFT);
-                    let alt = is_key_down(VK_MENU);
-                    if ctrl && win && !shift && !alt {
-                        let new_enabled = !st.enabled.load(Ordering::Acquire);
-                        st.enabled.store(new_enabled, Ordering::Release);
-                        if new_enabled {
-                            refresh_foreground_focus();
-                        } else {
-                            st.should_show_due_to_focus.store(true, Ordering::Release);
+                } else if st.toggle_shortcut_enabled.load(Ordering::Acquire)
+                    && !st.capturing_shortcut.load(Ordering::Acquire)
+                {
+                    let sc = st.toggle_shortcut();
+                    if vk == sc.vk {
+                        let ctrl = is_key_down(VK_CONTROL);
+                        let win = is_key_down(VK_LWIN) || is_key_down(VK_RWIN);
+                        let shift = is_key_down(VK_SHIFT);
+                        let alt = is_key_down(VK_MENU);
+                        if ctrl == sc.ctrl && win == sc.win && shift == sc.shift && alt == sc.alt {
+                            let new_enabled = !st.enabled.load(Ordering::Acquire);
+                            st.enabled.store(new_enabled, Ordering::Release);
+                            if new_enabled {
+                                refresh_foreground_focus();
+                            } else {
+                                st.should_show_due_to_focus.store(true, Ordering::Release);
+                            }
+                            save_config(&st.snapshot_config());
+                            st.request_taskbar_update();
+                            let hwnd = st.main_hwnd();
+                            if !hwnd.is_null() {
+                                PostMessageW(hwnd, WM_SYNC_STATE, 0, 0);
+                            }
+                            return 1;
                         }
-                        save_config(&st.snapshot_config());
-                        st.request_taskbar_update();
-                        return 1;
                     }
                 }
             }
