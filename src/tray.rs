@@ -21,10 +21,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::config::{save_config, set_auto_launch};
 use crate::hooks::HookManager;
 use crate::shortcut_dialog::show_shortcut_dialog;
-use crate::state::{state, APP_NAME, APP_VERSION, RELEASES_URL};
+use crate::state::{state, APP_NAME, APP_VERSION};
 use crate::taskbar::{refresh_foreground_focus, refresh_monitor_bounds};
-use crate::updater::check_for_updates_async;
-use crate::win_util::{open_url, to_wide_null};
+use crate::updater::{check_for_updates_async, check_for_updates_silent};
+use crate::win_util::to_wide_null;
 
 const WINDOW_CLASS: &str = "HIDDEIT_WINDOW";
 const WM_TRAY_ICON: u32 = WM_APP + 1;
@@ -40,8 +40,7 @@ const CMD_SCROLL_REVEAL: usize = 1004;
 const CMD_AUTOHIDE_DISABLED: usize = 1005;
 const CMD_AUTO_LAUNCH: usize = 1006;
 const CMD_CHECK_UPDATES: usize = 1007;
-const CMD_RELEASES: usize = 1008;
-const CMD_QUIT: usize = 1009;
+const CMD_QUIT: usize = 1008;
 
 thread_local! {
     static HOOKS: RefCell<HookManager> = RefCell::new(HookManager::default());
@@ -110,6 +109,7 @@ pub fn create_hidden_window() -> Option<HWND> {
 
         register_shell_hook_window(hwnd);
         state().set_main_hwnd(hwnd);
+        check_for_updates_silent(hwnd);
         Some(hwnd)
     }
 }
@@ -329,9 +329,6 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let check_updates_lbl = to_wide_null("Check for updates...");
     AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES, check_updates_lbl.as_ptr());
 
-    let releases_lbl = to_wide_null("GitHub Releases...");
-    AppendMenuW(menu, MF_STRING, CMD_RELEASES, releases_lbl.as_ptr());
-
     let quit_lbl = to_wide_null("Quit");
     AppendMenuW(menu, MF_STRING, CMD_QUIT, quit_lbl.as_ptr());
 
@@ -413,9 +410,6 @@ fn handle_menu_command(hwnd: HWND, cmd: usize) {
         }
         CMD_CHECK_UPDATES => {
             check_for_updates_async(hwnd);
-        }
-        CMD_RELEASES => {
-            open_url(RELEASES_URL);
         }
         CMD_QUIT => {
             unsafe { PostQuitMessage(0) };

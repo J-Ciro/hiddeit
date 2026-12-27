@@ -20,6 +20,15 @@ const API_PATH: &str = "/repos/J-Ciro/hiddeit/releases/latest";
 static CHECK_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 pub fn check_for_updates_async(hwnd: HWND) {
+    spawn_update_check(hwnd, false);
+}
+
+/// Checks silently on startup: only notifies the user if a newer release is found.
+pub fn check_for_updates_silent(hwnd: HWND) {
+    spawn_update_check(hwnd, true);
+}
+
+fn spawn_update_check(hwnd: HWND, silent: bool) {
     if CHECK_IN_PROGRESS.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -30,11 +39,11 @@ pub fn check_for_updates_async(hwnd: HWND) {
             let result = fetch_latest_tag();
             CHECK_IN_PROGRESS.store(false, Ordering::Release);
             let owner = hwnd_addr as HWND;
-            show_update_result(owner, result);
+            show_update_result(owner, result, silent);
         });
 }
 
-fn show_update_result(owner: HWND, result: Option<String>) {
+fn show_update_result(owner: HWND, result: Option<String>, silent: bool) {
     let title = to_wide_null(APP_NAME);
     match result {
         Some(tag) => {
@@ -54,7 +63,7 @@ fn show_update_result(owner: HWND, result: Option<String>) {
                 if answer == IDYES {
                     open_url(RELEASES_URL);
                 }
-            } else {
+            } else if !silent {
                 let text = format!("{APP_NAME} v{APP_VERSION} is up to date.");
                 let wide_text = to_wide_null(&text);
                 unsafe {
@@ -67,7 +76,7 @@ fn show_update_result(owner: HWND, result: Option<String>) {
                 }
             }
         }
-        None => {
+        None if !silent => {
             let wide_text = to_wide_null("Could not check for updates. Please try again later.");
             unsafe {
                 MessageBoxW(
@@ -78,6 +87,7 @@ fn show_update_result(owner: HWND, result: Option<String>) {
                 );
             }
         }
+        None => {}
     }
 }
 
