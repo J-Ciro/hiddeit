@@ -23,7 +23,6 @@
 - **No accidental hover reveal** — The taskbar stays hidden until you press the `Win` key or focus the Start Menu, Search, Quick Settings, Task View, or tray overflow.
 - **Scroll edge to reveal** — Optionally scroll at the bottom edge of your primary monitor to reveal the taskbar.
 - **Quick toggle shortcut** — Enable/disable anytime with `Ctrl` + `Win` + `F11`.
-- **Native Windows 11 tray menu** — Automatically matches your system Light or Dark theme.
 - **Tiny footprint** — Single native Win32 `.exe` (~316 KB), ~1.6 MB private RAM, 0% idle CPU, 0% GPU.
 - **Safe exit** — Always restores taskbar visibility when closing or signing out.
 - **Explorer restart aware** — Restores the tray icon and taskbar state automatically if `explorer.exe` restarts.
